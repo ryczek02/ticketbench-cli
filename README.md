@@ -30,6 +30,41 @@ docker run --rm --network host ghcr.io/ryczek02/ticketbench-cli ping
 | `tbench plan --config matrix.yaml` | Print the steps of a matrix without running it |
 | `tbench report results/<run> --out dir` | Summary CSVs, `.dat` files for pgfplots, `.tex` tables, hypothesis checks |
 
+## simulation: live race in the terminal
+
+`simulation` is a second binary in this module. It talks to the four store
+services directly (ports 7001-7004), seeds them with the same dataset and
+starts N virtual users per database, all at the same time. A dashboard
+(Bubble Tea) shows each engine side by side:
+
+- seeding race: reset, bulk load and index build per engine, checksum check;
+- throughput chart on a shared scale, p50/p95/p99 latency, p99 trend, errors;
+- average latency per operation, compared across engines;
+- ticket rush every 20 s: N fans race for the same 500 seats (the contention
+  test), with time, conflicts and a consistency check;
+- standings, a throughput race chart and an event log.
+
+```
+go run ./cmd/simulation 200                 # 200 users per database, 1M tickets
+simulation 50 --tickets 500k --mix browse   # read-only mix
+simulation 500 -d 2m --rush-every 30s
+simulation 100 --no-seed                    # reuse the loaded data
+simulation 100 --fake                       # synthetic engines, no Docker
+simulation 100 --headless                   # status lines instead of the dashboard
+```
+
+Keys: `q` quit, `space` pause, `r` ticket rush now, `m` next mix
+(`mixed`, `browse`, `write`, `analytics`), `+`/`-` users.
+
+User k sends the same sequence of operations to every engine. Only
+repeatable scenarios are used (reads R1-R6, J1-J2 and idempotent updates U1,
+U4, U5); bookings come from the ticket rush. Latency is the server-side time
+around the database call. All engines share the host, so the numbers show
+how they behave side by side under the same load, not their isolated peak.
+At the end the standings are printed and `results/sim-<time>/` gets
+`summary.json`, `timeline.csv` (one row per engine every 0.5 s) and
+`operations.csv`.
+
 Global flags: `--runner` (default `localhost:7070`, env `TBENCH_RUNNER`) and
 `--trace` (sample the root span, default true).
 
