@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,15 +106,23 @@ func TestBraille(t *testing.T) {
 	}
 }
 
-// TestRealDump renders frames from a run against the real stores. It runs
-// only with SIM_REAL=1 and the docker compose stack up.
+// TestRealDump renders frames from a run against the real stores: seeding,
+// a ticket rush in progress, the live dashboard and the final state. It runs
+// only with SIM_REAL=1 and the docker compose stack up; SIM_SIZE=WxH sets
+// the terminal size (default 200x50).
 func TestRealDump(t *testing.T) {
 	if os.Getenv("SIM_REAL") == "" {
 		t.Skip("set SIM_REAL=1 with the stack running")
 	}
+	w, h := 200, 50
+	if sz := os.Getenv("SIM_SIZE"); sz != "" {
+		if _, err := fmt.Sscanf(sz, "%dx%d", &w, &h); err != nil {
+			t.Fatal(err)
+		}
+	}
 	lipgloss.SetColorProfile(termenv.TrueColor)
 	cfg := sim.Config{
-		Users: 30, Duration: 35 * time.Second, Tickets: 500_000, Seed: 42, Indexes: true, Mix: sim.Mixes[0],
+		Users: 30, Duration: 40 * time.Second, Tickets: 500_000, Seed: 42, Indexes: true, Mix: sim.Mixes[0],
 		Ramp: 3 * time.Second, RushEvery: 12 * time.Second, RushSeats: 500, Stores: sim.DefaultStores,
 		Timeout: 10 * time.Second, Conns: 8, NoSeed: os.Getenv("SIM_NOSEED") != "",
 	}
@@ -124,7 +133,7 @@ func TestRealDump(t *testing.T) {
 	defer s.Close()
 	done := make(chan error, 1)
 	go func() { done <- s.Run(context.Background()) }()
-	shot := 0
+	frame, seedShot, rushShot := 0, false, false
 	for {
 		select {
 		case err := <-done:
@@ -133,17 +142,36 @@ func TestRealDump(t *testing.T) {
 			}
 			snap := s.Snapshot()
 			snap.Phase = sim.PhaseRun
-			checkScreen(t, "real-final", render(snap, frameState{w: 200, h: 50}), 200, 50)
+			checkScreen(t, "real-final", render(snap, frameState{w: w, h: h}), w, h)
 			for _, e := range snap.Engines {
 				t.Logf("%s: %d ops, %d errors (%s), %d rushes", e.Name, e.Ops, e.Errs, e.LastErr, len(e.Rushes))
 			}
 			return
-		case <-time.After(1500 * time.Millisecond):
-			shot++
+		case <-time.After(700 * time.Millisecond):
+			frame += 7
 			snap := s.Snapshot()
-			if snap.Phase == sim.PhaseSeed && shot == 2 {
-				checkScreen(t, "real-seed", render(snap, frameState{w: 200, h: 50, frame: shot}), 200, 50)
+			f := frameState{w: w, h: h, frame: frame}
+			switch {
+			case snap.Phase == sim.PhaseSeed && !seedShot && seedHalfway(snap):
+				seedShot = true
+				checkScreen(t, "real-seed", render(snap, f), w, h)
+			case snap.Phase == sim.PhaseRun && anyRush(snap) && !rushShot && snap.RushSeq >= 2:
+				rushShot = true
+				checkScreen(t, "real-rush", render(snap, f), w, h)
+			case snap.Phase == sim.PhaseRun && !anyRush(snap) && snap.RushSeq >= 2:
+				checkScreen(t, "real-live", render(snap, f), w, h)
 			}
 		}
 	}
+}
+
+// seedHalfway is true when some engines finished seeding and some did not.
+func seedHalfway(s sim.Snapshot) bool {
+	ready := 0
+	for _, e := range s.Engines {
+		if e.Seed.Stage == sim.StageReady {
+			ready++
+		}
+	}
+	return ready > 0 && ready < len(s.Engines)
 }

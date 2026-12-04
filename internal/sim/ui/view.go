@@ -312,7 +312,7 @@ func liveScreen(s sim.Snapshot, f frameState, h int) string {
 			if c == cols-1 {
 				w = f.w - (cols-1)*(f.w/cols)
 			}
-			row = append(row, enginePanel(s, s.Engines[i], st, f, w, ph))
+			row = append(row, enginePanel(s, s.Engines[i], st, f, w, ph, f.w/cols-4))
 		}
 		grid = append(grid, lipgloss.JoinHorizontal(lipgloss.Top, row...))
 	}
@@ -342,7 +342,10 @@ func section(name, right string, w int) string {
 	return l + sFaint.Render(strings.Repeat("─", max(0, w-width(l)-width(r)))) + r
 }
 
-func enginePanel(s sim.Snapshot, e sim.EngineSnap, st standings, f frameState, w, h int) string {
+// enginePanel draws one engine. base is the inner width of the narrowest
+// panel in the row: the compact choices follow it, so all panels look alike
+// even when the last one is a few cells wider.
+func enginePanel(s sim.Snapshot, e sim.EngineSnap, st standings, f frameState, w, h, base int) string {
 	c := engineColor(e.Name, e.Idx)
 	iw, ih := w-4, h-2
 	title := fg(c).Bold(true).Render("● "+e.Label) + " " + sDim.Render(e.Version)
@@ -409,7 +412,7 @@ func enginePanel(s sim.Snapshot, e sim.EngineSnap, st standings, f frameState, w
 		}
 		return sText.Render(sim.Ms(v))
 	}
-	narrow := iw < 38
+	narrow := base < 40
 	lat := sDim.Render("p50 ") + sText.Render(sim.Ms(e.P50)) + sDim.Render("  p95 ") + sText.Render(sim.Ms(e.P95)) +
 		sDim.Render("  p99 ") + latStyle(e.P99, st.bestP99 == e.Idx, st.worstP99 == e.Idx)
 	if narrow {
@@ -481,10 +484,10 @@ func enginePanel(s sim.Snapshot, e sim.EngineSnap, st standings, f frameState, w
 		}
 		lines = append(lines, section(title, "slower →", iw))
 		nameW, valW := 16, 7
-		if narrow {
+		if base < 36 {
 			nameW = 13
 		}
-		showID := iw >= 40
+		showID := base >= 44
 		if showID {
 			nameW = 17
 		}
